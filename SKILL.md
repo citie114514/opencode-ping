@@ -1,5 +1,4 @@
 ---
-disable-model-invocation: true
 name: ping
 version: "2.3.0"
 description: Multi-mode network diagnostic skill - local ICMP, TCP ping (tcpping), website speed test, DNS resolution, IPv4/IPv6, plus remote multi-location testing from 100-300+ monitoring points via ITDOG and ping.pe. Works with any AI coding assistant (opencode, Claude Code, WorkBuddy, etc.).
