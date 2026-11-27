@@ -43,6 +43,14 @@ from tcp_ping import tcp_ping as do_tcp_ping  # noqa: E402
 from web_test import web_test as do_web_test  # noqa: E402
 from dns_test import dns_test as do_dns_test  # noqa: E402
 
+# ITDOG captcha error is imported lazily by run_remote; mirror it here so
+# __main__ can catch it without paying the playwright import cost up front.
+try:
+    from services.itdog.client import ITDOGCaptchaError  # noqa: E402
+except Exception:  # noqa: BLE001 - playwright deps may be missing locally
+    class ITDOGCaptchaError(Exception):
+        pass
+
 
 PROVIDERS = ["itdog", "pingpe", "none"]
 
@@ -67,23 +75,29 @@ def _host_for_url(host: str) -> str:
 # ──────────────────────────────────────────────
 
 def run_remote(tool: str, host: str, provider: str, port: int = None,
-               dns_type: str = None, timeout: int = 60, ipv6: bool = False) -> list:
-    """Dispatch a remote multi-location tool to the selected provider."""
+               dns_type: str = None, timeout: int = 60, ipv6: bool = False,
+               captcha_clicks=None) -> list:
+    """Dispatch a remote multi-location tool to the selected provider.
+
+    captcha_clicks: ordered [{"x": .., "y": ..}] image-pixel positions used to
+    solve the ITDOG click-captcha when it blocks the test (itdog provider only).
+    """
     if provider == "none":
         return []
     try:
         if provider == "itdog":
             from services.itdog import client as svc
+            from services.itdog.client import ITDOGCaptchaError
             if tool == "ping":
-                return svc.ping_ipv6(host, timeout=timeout) if ipv6 else svc.ping(host, timeout=timeout)
+                return svc.ping_ipv6(host, timeout=timeout, captcha_clicks=captcha_clicks) if ipv6 else svc.ping(host, timeout=timeout, captcha_clicks=captcha_clicks)
             if tool == "tcp":
                 if ipv6:
-                    return svc.tcping_ipv6(host, port=port or 80, timeout=timeout)
-                return svc.tcping(host, port=port or 80, timeout=timeout)
+                    return svc.tcping_ipv6(host, port=port or 80, timeout=timeout, captcha_clicks=captcha_clicks)
+                return svc.tcping(host, port=port or 80, timeout=timeout, captcha_clicks=captcha_clicks)
             if tool == "web":
-                return svc.http(host, timeout=timeout)
+                return svc.http(host, timeout=timeout, captcha_clicks=captcha_clicks)
             if tool == "dns":
-                return svc.dns(host, rtype=dns_type or "A", timeout=timeout)
+                return svc.dns(host, rtype=dns_type or "A", timeout=timeout, captcha_clicks=captcha_clicks)
         elif provider == "pingpe":
             from services.pingpe import client as svc
             if tool == "ping":
@@ -97,6 +111,8 @@ def run_remote(tool: str, host: str, provider: str, port: int = None,
                 return []
             if tool == "dns":
                 return svc.dig(host, rtype=dns_type or "A", timeout=timeout)
+    except ITDOGCaptchaError:
+        raise  # let main() print the agent-facing captcha instructions
     except Exception as e:  # noqa: BLE001
         print(f"  [WARN] remote {provider}/{tool} error: {e}", file=sys.stderr)
     return []
@@ -437,8 +453,22 @@ def main():
     parser.add_argument("--show-loss", action="store_true", help="Show packet loss nodes")
     parser.add_argument("--sort", choices=["latency", "loss", "region", "status"], default=None)
     parser.add_argument("--debug", action="store_true", help="Enable debug output")
+    parser.add_argument("--captcha-click", default=None,
+                        help="ITDOG click-captcha solve: ordered image-pixel positions "
+                             "of the target characters on the captcha screenshot, "
+                             "e.g. \"330,345 200,295\" (first click listed first)")
 
     args = parser.parse_args()
+
+    captcha_clicks = None
+    if args.captcha_click:
+        try:
+            captcha_clicks = [{"x": float(a.split(",")[0]), "y": float(a.split(",")[1])}
+                              for a in args.captcha_click.replace(";", " ").split()]
+        except ValueError:
+            print("ERROR: --captcha-click expects \"x1,y1 x2,y2\" image pixels",
+                  file=sys.stderr)
+            sys.exit(2)
 
     raw_host = args.host
     host, port_from_input, _original = parse_host(raw_host)
@@ -473,7 +503,7 @@ def main():
         if args.debug:
             print(f"[DEBUG] remote ping {host} via {args.provider} (ipv6={ipv6})", file=sys.stderr)
         report.remote_nodes = run_remote("ping", host, args.provider,
-                                         timeout=args.timeout, ipv6=ipv6)
+                                         timeout=args.timeout, ipv6=ipv6, captcha_clicks=captcha_clicks)
         if report.remote_nodes:
             report.regions = aggregate_regions(report.remote_nodes)
             report.summary = build_summary(report.remote_nodes)
@@ -497,7 +527,7 @@ def main():
         if args.debug:
             print(f"[DEBUG] remote TCPing {host}:{port} via {args.provider}", file=sys.stderr)
         report.remote_tcp_nodes = run_remote("tcp", host, args.provider, port=port,
-                                             timeout=args.timeout, ipv6=ipv6)
+                                             timeout=args.timeout, ipv6=ipv6, captcha_clicks=captcha_clicks)
         if report.remote_tcp_nodes:
             report.tcp_regions = aggregate_regions(report.remote_tcp_nodes)
             report.tcp_summary = build_summary(report.remote_tcp_nodes)
@@ -514,7 +544,7 @@ def main():
         if args.debug:
             print(f"[DEBUG] remote web test {host} via {args.provider}", file=sys.stderr)
         report.remote_web_nodes = run_remote("web", host, args.provider,
-                                             timeout=args.timeout, ipv6=ipv6)
+                                             timeout=args.timeout, ipv6=ipv6, captcha_clicks=captcha_clicks)
         if report.remote_web_nodes:
             report.web_regions = aggregate_regions(report.remote_web_nodes)
             report.web_summary = build_summary(report.remote_web_nodes)
@@ -530,7 +560,7 @@ def main():
         if args.debug:
             print(f"[DEBUG] remote DNS {host} type={args.dns_type} via {args.provider}", file=sys.stderr)
         report.remote_dns_nodes = run_remote("dns", host, args.provider, dns_type=args.dns_type,
-                                             timeout=args.timeout, ipv6=ipv6)
+                                             timeout=args.timeout, ipv6=ipv6, captcha_clicks=captcha_clicks)
         if report.remote_dns_nodes:
             report.dns_regions = aggregate_regions(report.remote_dns_nodes)
             report.dns_summary = build_summary(report.remote_dns_nodes)
@@ -550,4 +580,26 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ITDOGCaptchaError as e:
+        # Agent-facing structured output so a vision-capable assistant can
+        # read the screenshot and re-run with --captcha-click.
+        import json as _json
+        payload = {
+            "error": "itdog_captcha",
+            "screenshot": e.screenshot,
+            "box": e.box,
+            "message": str(e),
+        }
+        print("ITDOG_CAPTCHA:" + _json.dumps(payload, ensure_ascii=False))
+        print(
+            "下一步（给 AI 助手的指令）：",
+            f"  1. 用 Read 工具查看截图 {e.screenshot}",
+            "  2. 图中找到提示要求按顺序点击的目标汉字，记录每个字的图片像素坐标",
+            '  3. 按 --captcha-click "x1,y1 x2,y2" 重新运行本命令（顺序即提示顺序）',
+            "  4. 坐标换算：页面坐标 = 截图容器起点 + 图片像素；容器起点见上面的 box",
+            "  5. 本截图与容器盒 1:1 对应（CSS 像素），无需缩放换算",
+            file=sys.stderr,
+        )
+        sys.exit(3)

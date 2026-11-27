@@ -49,6 +49,75 @@ class ITDOGError(BrowserError):
     pass
 
 
+class ITDOGCaptchaError(ITDOGError):
+    """Raised when ITDOG shows the click-captcha before a test can start.
+
+    Attributes:
+        box:        captcha container rect in page CSS px
+                    ({"x": .., "y": .., "w": .., "h": ..}).
+        screenshot: absolute path to a PNG of the captcha container. The image
+                    maps 1:1 to the box (CSS px, no device-pixel scaling), so a
+                    pixel (px, py) in the image is page coordinate
+                    (box["x"] + px, box["y"] + py).
+        clicks:     ordered click list that was attempted, if any
+                    ([{"x": .., "y": ..}, ..], image-pixel coordinates).
+    """
+
+    def __init__(self, box, screenshot, message, clicks=None):
+        self.box = box
+        self.screenshot = screenshot
+        self.clicks = clicks or []
+        super().__init__(message)
+
+
+# Click-captcha container (Tencent clicaptcha). Appears roughly once per hour
+# or after a session change and silently blocks the test from starting —
+# _wait_for_results then times out with 0 rows, which looks like an ITDOG
+# outage if not handled.
+CAPTCHA_SEL = "#clicaptcha-container"
+
+
+def detect_captcha():
+    """Return the captcha container box (page CSS px) or None if absent."""
+    box = _eval_json(
+        "() => JSON.stringify((() => { const el = document.querySelector("
+        f"'{CAPTCHA_SEL}'); if (!el) return null;"
+        " const r = el.getBoundingClientRect(); return {x: Math.round(r.x),"
+        " y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height)};"
+        " })())"
+    )
+    return box or None
+
+
+def shot_captcha(path):
+    """Save a PNG of just the captcha container and return the absolute path."""
+    _run_cli(["screenshot", CAPTCHA_SEL, "--filename=" + path], timeout=60)
+    return path
+
+
+def captcha_click(points):
+    """Click absolute page CSS-pixel positions in order (real input events)."""
+    for (x, y) in points:
+        _run_cli(["mousemove", str(int(x)), str(int(y))], timeout=30)
+        _run_cli(["mousedown"], timeout=30)
+        _run_cli(["mouseup"], timeout=30)
+        time.sleep(0.6)
+
+
+def solve_captcha(box, img_points, shot_path=None):
+    """Click the captcha targets given as image-pixel positions (ordered).
+
+    Image pixels map 1:1 onto the container box captured by shot_captcha()
+    (element screenshot == element rect at CSS px). Clicks are converted to
+    absolute page coordinates and dispatched as real mouse events. Returns
+    True when the captcha container is gone afterwards.
+    """
+    abs_points = [(box["x"] + px, box["y"] + py) for (px, py) in img_points]
+    captcha_click(abs_points)
+    time.sleep(1.5)
+    return detect_captcha() is None
+
+
 # ──────────────────────────────────────────────
 # Parsing helpers
 # ──────────────────────────────────────────────
@@ -253,8 +322,14 @@ def _wait_for_results(timeout=DEFAULT_TIMEOUT):
     return expected, timeout_count, rows or []
 
 
-def _run_tool(tool, host, timeout=DEFAULT_TIMEOUT, dtype=None):
-    """Drive one ITDOG tool and return the parsed node list."""
+def _run_tool(tool, host, timeout=DEFAULT_TIMEOUT, dtype=None, captcha_clicks=None):
+    """Drive one ITDOG tool and return the parsed node list.
+
+    captcha_clicks: optional ordered image-pixel positions
+    ([{"x": .., "y": ..}, ..]) to click when the click-captcha shows up. When
+    None and a captcha appears, ITDOGCaptchaError is raised with a screenshot
+    path for the caller to inspect (e.g. with vision) and retry.
+    """
     if tool not in TOOLS:
         raise ITDOGError(f"unknown ITDOG tool: {tool}")
     path, button = TOOLS[tool]
@@ -276,6 +351,36 @@ def _run_tool(tool, host, timeout=DEFAULT_TIMEOUT, dtype=None):
             time.sleep(0.5)
 
         _run_cli(["click", f"button:has-text('{button}')"], timeout=30)
+        time.sleep(2)
+
+        # The click-captcha silently swallows the start click: without this
+        # check _wait_for_results just times out with 0 rows and the failure
+        # looks like an ITDOG outage.
+        box = detect_captcha()
+        if box:
+            if captcha_clicks:
+                solved = solve_captcha(box, captcha_clicks)
+                if not solved:
+                    box = detect_captcha()
+                    if box:
+                        shot = shot_captcha(os.path.join(
+                            os.path.dirname(os.path.abspath(__file__)),
+                            "captcha-unsolved.png"))
+                        raise ITDOGCaptchaError(
+                            box, shot,
+                            "captcha still showing after clicking "
+                            f"{captcha_clicks} — read {shot} again", captcha_clicks)
+            else:
+                shot = shot_captcha(os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)),
+                    "captcha.png"))
+                raise ITDOGCaptchaError(
+                    box, shot,
+                    f"ITDOG click-captcha is blocking the test. A screenshot "
+                    f"of the captcha is saved at {shot}. Read it, find the "
+                    f"ordered target characters, convert their image pixels "
+                    f"to page coords (page = box + image px, box={box}), "
+                    f"then re-run with --captcha-click")
 
         expected, timeout_count, rows = _wait_for_results(timeout=timeout)
         nodes = _PARSERS[tool](rows, host)
@@ -297,23 +402,23 @@ def _run_tool(tool, host, timeout=DEFAULT_TIMEOUT, dtype=None):
 # Public API
 # ──────────────────────────────────────────────
 
-def ping(host, count=10, timeout=DEFAULT_TIMEOUT):
+def ping(host, count=10, timeout=DEFAULT_TIMEOUT, captcha_clicks=None):
     """ICMP ping via ITDOG /ping/ (IPv4)."""
-    return _run_tool("ping", host, timeout=timeout)
+    return _run_tool("ping", host, timeout=timeout, captcha_clicks=captcha_clicks)
 
 
-def ping_ipv6(host, count=10, timeout=DEFAULT_TIMEOUT):
+def ping_ipv6(host, count=10, timeout=DEFAULT_TIMEOUT, captcha_clicks=None):
     """Dedicated IPv6 ICMP ping via ITDOG /ping_ipv6/."""
-    return _run_tool("ping6", host, timeout=timeout)
+    return _run_tool("ping6", host, timeout=timeout, captcha_clicks=captcha_clicks)
 
 
-def tcping(host, port=80, count=10, timeout=DEFAULT_TIMEOUT):
+def tcping(host, port=80, count=10, timeout=DEFAULT_TIMEOUT, captcha_clicks=None):
     """Multi-location TCP port test via ITDOG /tcping/."""
     target = f"{host_for_url(host)}:{port}" if port else host
-    return _run_tool("tcping", target, timeout=timeout)
+    return _run_tool("tcping", target, timeout=timeout, captcha_clicks=captcha_clicks)
 
 
-def tcping_ipv6(host, port=80, count=10, timeout=DEFAULT_TIMEOUT):
+def tcping_ipv6(host, port=80, count=10, timeout=DEFAULT_TIMEOUT, captcha_clicks=None):
     """Multi-location IPv6 TCP port test via ITDOG /tcping_ipv6/.
 
     `host` may be a bare IPv6 literal (bracketed automatically) or a name with
@@ -321,15 +426,15 @@ def tcping_ipv6(host, port=80, count=10, timeout=DEFAULT_TIMEOUT):
     is always appended here.
     """
     target = f"{host_for_url(host)}:{port}" if port else host
-    return _run_tool("tcping6", target, timeout=timeout)
+    return _run_tool("tcping6", target, timeout=timeout, captcha_clicks=captcha_clicks)
 
 
-def http(host, timeout=DEFAULT_TIMEOUT):
+def http(host, timeout=DEFAULT_TIMEOUT, captcha_clicks=None):
     """Multi-location website speed test via ITDOG /http/."""
     target = host if host.startswith(("http://", "https://")) else f"https://{host_for_url(host)}"
-    return _run_tool("http", target, timeout=timeout)
+    return _run_tool("http", target, timeout=timeout, captcha_clicks=captcha_clicks)
 
 
-def dns(host, rtype="A", timeout=DEFAULT_TIMEOUT):
+def dns(host, rtype="A", timeout=DEFAULT_TIMEOUT, captcha_clicks=None):
     """Multi-location DNS lookup via ITDOG /dns/."""
-    return _run_tool("dns", host, timeout=timeout, dtype=rtype)
+    return _run_tool("dns", host, timeout=timeout, dtype=rtype, captcha_clicks=captcha_clicks)

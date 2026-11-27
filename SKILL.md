@@ -1,6 +1,6 @@
 ---
 name: ping
-version: "2.3.0"
+version: "2.4.0"
 description: Multi-mode network diagnostic skill - local ICMP, TCP ping (tcpping), website speed test, DNS resolution, IPv4/IPv6, plus remote multi-location testing from 100-300+ monitoring points via ITDOG and ping.pe. Works with any AI coding assistant (opencode, Claude Code, WorkBuddy, etc.).
 argument-hint: "<host> [options]"
 allowed-tools: Bash, Read, AskUserQuestion
@@ -164,6 +164,61 @@ machine-readable output.
    poll the DOM until the results table is fully rendered (~30-90s for 100-300+ nodes).
 5. Extract every node's location, IP, geo, and latency with a single `eval` call;
    aggregate and classify by region.
+
+## ITDOG click-captcha: auto-solve loop
+
+ITDOG shows a Chinese character-click captcha (`#clicaptcha-container`) roughly once
+per hour or after a session change. It **silently swallows the start click** — the test
+never runs and `_wait_for_results` would time out with 0 rows. `ping.py` detects this,
+screenshots the captcha, and fails with a structured error (exit code 3) instead of
+faking an outage:
+
+```
+ITDOG_CAPTCHA:{"error":"itdog_captcha","screenshot":".../captcha.png","box":{"x":592,"y":183,"w":382,"h":324},...}
+```
+
+**Solve loop (agent-driven vision):**
+
+1. **Read the screenshot** with the Read/vision tool. It shows a photo with 4-5 gray
+   candidate characters scattered on it and the instruction
+   「请按顺序点击:<字1><字2>」 naming 1-2 target characters in stylized calligraphy.
+2. **Match** each target character against the candidates. Calligraphy strokes are
+   stylized (禾 may look like 木) — match by radical + overall silhouette, and use the
+   "click N characters" count to sanity-check.
+3. **Compute image-pixel coordinates** for each target, **in instruction order**.
+   The screenshot maps 1:1 to the container box printed in the error (CSS px, no DPR
+   scaling): page = box.x + img_x, box.y + img_y.
+4. **Re-run** with `--captcha-click "x1,y1 x2,y2"` (first click first). The client
+   converts to page coords and dispatches real mouse events (mousemove → mousedown →
+   mouseup), then verifies the container is gone before waiting for results.
+
+```bash
+python scripts/ping.py example.com --mode remote --provider itdog   --captcha-click "330,345 200,295"
+```
+
+If the captcha refreshed after a wrong click, the error re-raises with a NEW screenshot —
+just repeat the loop. The screenshot is written next to the itdog client
+(`scripts/services/itdog/captcha.png`); a failed attempt leaves `captcha-unsolved.png`.
+
+## ITDOG gotchas
+
+- **Result pages are server-side cached.** Navigating directly to `itdog.cn/ping/<host>`
+  (or re-running for the same host shortly after) can render a *previous* stored result
+  instantly at "100% progress" — numbers identical across different hosts are a tell-tale
+  sign you are reading cache, not a fresh test. The skill always uses the form flow
+  (goto `/ping/` → fill `#host` → click 单次测试/快速测试) which forces a fresh run; do
+  not "optimize" it into direct-URL navigation.
+- **Pools drift with time of day.** The same acceleration pool measured in the afternoon
+  (avg 133ms, 0 failures) degraded to ~3.2s during the evening peak. Comparisons must be
+  back-to-back in the same time window; never compare an afternoon run against an
+  evening one.
+- **联通 (China Unicom) is the worst line on every Cloudflare pool** (200ms+ where
+  电信 reaches 83-94ms). It is a routing problem, not a pool-selection problem — no
+  CNAME switch fixes it.
+- Real pool comparison measured 2026-11-28 (ITDOG ping, 327 nodes, same window):
+  `cf-cname.xingpingcn.top` 133ms · `cloudflare.182682.xyz` 138ms · `cf.090227.xyz`
+  185ms · `2x.nz` 234ms. Fixed single-pool domains without per-ISP routes (`2x.nz`)
+  are the worst choice.
 
 ## Supported services
 
