@@ -77,11 +77,12 @@ def _host_for_url(host: str) -> str:
 
 def run_remote(tool: str, host: str, provider: str, port: int = None,
                dns_type: str = None, timeout: int = 60, ipv6: bool = False,
-               captcha_clicks=None) -> list:
+               captcha_clicks=None, debug: bool = False) -> list:
     """Dispatch a remote multi-location tool to the selected provider.
 
     captcha_clicks: ordered [{"x": .., "y": ..}] image-pixel positions used to
     solve the ITDOG click-captcha when it blocks the test (itdog provider only).
+    debug: re-raise with a full traceback instead of a one-line warning.
     """
     if provider == "none":
         return []
@@ -115,6 +116,10 @@ def run_remote(tool: str, host: str, provider: str, port: int = None,
     except ITDOGCaptchaError:
         raise  # let main() print the agent-facing captcha instructions
     except Exception as e:  # noqa: BLE001
+        if debug:
+            import traceback
+
+            traceback.print_exc()
         print(f"  [WARN] remote {provider}/{tool} error: {e}", file=sys.stderr)
     return []
 
@@ -516,7 +521,8 @@ def main():
         if args.debug:
             print(f"[DEBUG] remote ping {host} via {args.provider} (ipv6={ipv6})", file=sys.stderr)
         report.remote_nodes = run_remote("ping", host, args.provider,
-                                         timeout=args.timeout, ipv6=ipv6, captcha_clicks=captcha_clicks)
+                                         timeout=args.timeout, ipv6=ipv6,
+                                         captcha_clicks=captcha_clicks, debug=args.debug)
         if report.remote_nodes:
             report.regions = aggregate_regions(report.remote_nodes)
             report.summary = build_summary(report.remote_nodes)
@@ -540,7 +546,8 @@ def main():
         if args.debug:
             print(f"[DEBUG] remote TCPing {host}:{port} via {args.provider}", file=sys.stderr)
         report.remote_tcp_nodes = run_remote("tcp", host, args.provider, port=port,
-                                             timeout=args.timeout, ipv6=ipv6, captcha_clicks=captcha_clicks)
+                                             timeout=args.timeout, ipv6=ipv6,
+                                             captcha_clicks=captcha_clicks, debug=args.debug)
         if report.remote_tcp_nodes:
             report.tcp_regions = aggregate_regions(report.remote_tcp_nodes)
             report.tcp_summary = build_summary(report.remote_tcp_nodes)
@@ -557,7 +564,8 @@ def main():
         if args.debug:
             print(f"[DEBUG] remote web test {host} via {args.provider}", file=sys.stderr)
         report.remote_web_nodes = run_remote("web", host, args.provider,
-                                             timeout=args.timeout, ipv6=ipv6, captcha_clicks=captcha_clicks)
+                                             timeout=args.timeout, ipv6=ipv6,
+                                             captcha_clicks=captcha_clicks, debug=args.debug)
         if report.remote_web_nodes:
             report.web_regions = aggregate_regions(report.remote_web_nodes)
             report.web_summary = build_summary(report.remote_web_nodes)
@@ -573,7 +581,8 @@ def main():
         if args.debug:
             print(f"[DEBUG] remote DNS {host} type={args.dns_type} via {args.provider}", file=sys.stderr)
         report.remote_dns_nodes = run_remote("dns", host, args.provider, dns_type=args.dns_type,
-                                             timeout=args.timeout, ipv6=ipv6, captcha_clicks=captcha_clicks)
+                                             timeout=args.timeout, ipv6=ipv6,
+                                             captcha_clicks=captcha_clicks, debug=args.debug)
         if report.remote_dns_nodes:
             report.dns_regions = aggregate_regions(report.remote_dns_nodes)
             report.dns_summary = build_summary(report.remote_dns_nodes)

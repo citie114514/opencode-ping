@@ -238,6 +238,10 @@ usage: ping.py [-h] [--mode {all,local,remote,tcp,web,dns}]
 **ITDOG** 各工具共用同一页面框架（`#host` 输入框 + 结果表格）。**ping.pe** 用子域名映射命令：
 `ping.pe/HOST`、`ping6.ping.pe/HOST`、`tcp.ping.pe/HOST:PORT`、`tcp6.ping.pe/HOST:PORT`、`dig.ping.pe/HOST:TYPE`。
 
+> **为什么必须用真实 Chromium**：ITDOG 有反爬措施——结果页会被服务端缓存、并且会周期性弹出
+> 汉字点击验证码。因此不能改成直接请求 HTTP 接口，必须驱动真实的无头 Chromium 走完表单流程；
+> 验证码出现时脚本会截图并让具备视觉能力的 AI 助手解出点击坐标。
+
 > **注意**：Playwright 仅用于远端数据抓取。本机 ICMP、TCP Ping、网站测速、DNS 测试都不需要 Playwright。
 
 ### 区域划分
@@ -266,6 +270,9 @@ pytest tests/ -m integration -v
 # 或直接跑一次实时诊断并查看 JSON
 python3 scripts/ping.py example.com --output json | python -m json.tool
 ```
+
+GitHub Actions 会在 Linux / Windows / macOS 上跑全部离线单元测试
+（[`.github/workflows/tests.yml`](.github/workflows/tests.yml)）。
 
 ### 隐私与安全
 
@@ -515,6 +522,12 @@ options:
 maps a command to a subdomain: `ping.pe/HOST`, `ping6.ping.pe/HOST`,
 `tcp.ping.pe/HOST:PORT`, `tcp6.ping.pe/HOST:PORT`, `dig.ping.pe/HOST:TYPE`.
 
+> **Why a real Chromium is required:** ITDOG has anti-bot measures — result pages are
+> server-side cached and a character-click captcha appears periodically. Replacing the
+> browser with direct HTTP calls is therefore not an option; the skill drives a real
+> headless Chromium through the form flow, and on a captcha it screenshots the challenge
+> for a vision-capable assistant to solve.
+
 **Note:** Playwright is used only for remote data fetching. Local ICMP ping, TCP
 ping, website test, and DNS test do not require Playwright.
 
@@ -544,6 +557,9 @@ pytest tests/ -m integration -v
 # Or run a live diagnostic as JSON
 python3 scripts/ping.py example.com --output json | python -m json.tool
 ```
+
+GitHub Actions runs the offline unit tests on Linux, Windows and macOS
+([`.github/workflows/tests.yml`](.github/workflows/tests.yml)).
 
 ### Privacy & Security
 

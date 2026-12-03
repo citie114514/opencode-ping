@@ -24,9 +24,11 @@ from services.browser import (  # noqa: E402
     BrowserError,
     close_browser as _close_browser,
     eval_json as _eval_json,
+    eval_json_string as _eval_json_string,
     host_for_url,
     open_browser as _open_browser,
     run_cli as _run_cli,
+    use_session as _use_session,
 )
 
 
@@ -222,7 +224,7 @@ def _wait_results(timeout=DEFAULT_TIMEOUT):
     stable = 0
     rows = []
     while time.time() < deadline:
-        rows = _eval_json(_EXTRACT_JS) or []
+        rows = _eval_json_string(_EXTRACT_JS) or []
         ready = _count_ready(rows)
         if ready > 0 and ready == last_ready:
             stable += 1
@@ -237,6 +239,8 @@ def _wait_results(timeout=DEFAULT_TIMEOUT):
 
 def _run(url, host, ipv6=False, timeout=DEFAULT_TIMEOUT):
     nodes = []
+    # Own session per run so concurrent invocations never interrupt each other.
+    _use_session(f"pingpe-{os.getpid()}")
     try:
         _open_browser()
         last_err = None
@@ -251,7 +255,7 @@ def _run(url, host, ipv6=False, timeout=DEFAULT_TIMEOUT):
         if last_err is not None:
             raise last_err
         time.sleep(3)
-        notice = _eval_json(_NOTICE_JS)
+        notice = _eval_json_string(_NOTICE_JS)
         if notice:
             raise PingPeError(f"ping.pe: {notice}")
         rows = _wait_results(timeout=timeout)
@@ -259,7 +263,7 @@ def _run(url, host, ipv6=False, timeout=DEFAULT_TIMEOUT):
     except PingPeError:
         raise
     except Exception as e:  # noqa: BLE001
-        raise PingPeError(f"ping.pe request failed: {e}")
+        raise PingPeError(f"ping.pe request failed: {e}") from e
     finally:
         _close_browser()
     return nodes

@@ -1,6 +1,6 @@
 ---
 name: ping
-version: "2.5.0"
+version: "2.6.0"
 description: Multi-mode network diagnostic skill - local ICMP, TCP ping (tcpping), website speed test, DNS resolution, IPv4/IPv6, plus remote multi-location testing from 100-300+ monitoring points via ITDOG and ping.pe. Bilingual (中文/English). Works with any AI coding assistant (opencode, Claude Code, WorkBuddy, etc.).
 argument-hint: "<host> [options]"
 allowed-tools: Bash, Read, AskUserQuestion
@@ -105,9 +105,10 @@ latencies over long distances**, which is physically impossible — treat those 
 positives, not successes. Compare **ICMPv6 vs TCP** on the same address to tell a
 filtered port apart from a fully blocked host.
 
-**Windows / `playwright-cli` environments:** the remote adapters shell out to
-`<PLAYWRIGHT_CLI> cli <subcommand>`. If your environment only has the npm
-`playwright-cli` (which takes subcommands directly, with no `cli` layer), set:
+**Windows / `playwright-cli` environments:** the CLI is auto-detected — the Python
+package (`playwright cli ...`) and the npm `playwright-cli` (subcommands directly) are
+both recognised, so usually nothing needs configuring. Override only if detection
+picks the wrong one:
 
 ```bash
 export PLAYWRIGHT_CLI="C:/Users/<you>/AppData/Roaming/npm/playwright-cli.cmd"
@@ -116,6 +117,11 @@ export PLAYWRIGHT_CLI_SUBCMD=""
 
 Point `PLAYWRIGHT_CLI` at the **`.cmd`** shim, not the extension-less shell script —
 `subprocess` cannot launch the latter on Windows.
+
+**Concurrency:** every test runs in its own named browser session
+(`playwright cli -s=<name> ...`), so two runs — or another agent using the same
+machine — never tear down each other's browser. The session is closed when the test
+ends.
 
 **Options:**
 - `--count N` — number of ICMP packets (default: 10)

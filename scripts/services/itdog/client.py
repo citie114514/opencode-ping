@@ -25,9 +25,11 @@ from services.browser import (  # noqa: E402
     BrowserError,
     close_browser as _close_browser,
     eval_json as _eval_json,
+    eval_json_string as _eval_json_string,
     host_for_url,
     open_browser as _open_browser,
     run_cli as _run_cli,
+    use_session as _use_session,
 )
 
 
@@ -83,14 +85,14 @@ CAPTCHA_SEL = "#clicaptcha-container"
 
 def detect_captcha():
     """Return the captcha container box (page CSS px) or None if absent."""
-    box = _eval_json(
+    box = _eval_json_string(
         "() => JSON.stringify((() => { const el = document.querySelector("
         f"'{CAPTCHA_SEL}'); if (!el) return null;"
         " const r = el.getBoundingClientRect(); return {x: Math.round(r.x),"
         " y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height)};"
         " })())"
     )
-    return box or None
+    return box if isinstance(box, dict) else None
 
 
 def shot_captcha(path):
@@ -301,13 +303,13 @@ def _wait_for_results(timeout=DEFAULT_TIMEOUT):
     timeout_count = 0
     rows = []
     while time.time() < deadline:
-        meta = _eval_json(
+        meta = _eval_json_string(
             "() => JSON.stringify({num: window.check_node_num||0, "
             "timeout: window.time_out_num||0})"
         ) or {}
         expected = int(meta.get("num") or 0)
         timeout_count = int(meta.get("timeout") or 0)
-        rows = _eval_json(
+        rows = _eval_json_string(
             "() => JSON.stringify([...document.querySelectorAll('tr.node_tr')]"
             ".map(r => ({id: r.getAttribute('node'), cells: [...r.querySelectorAll('td')]"
             ".map(c => c.innerText)})))"
@@ -340,6 +342,9 @@ def _run_tool(tool, host, timeout=DEFAULT_TIMEOUT, dtype=None, captcha_clicks=No
 
     nodes = []
     expected = timeout_count = 0
+    # Own session per run: a concurrent invocation must never tear down this
+    # test's browser (the old kill-all did).
+    _use_session(f"itdog-{tool}-{os.getpid()}")
     try:
         _open_browser()
         _run_cli(["goto", f"{ITDOG_BASE}{path}", "--json"], timeout=60)
@@ -391,7 +396,7 @@ def _run_tool(tool, host, timeout=DEFAULT_TIMEOUT, dtype=None, captcha_clicks=No
     except ITDOGError:
         raise
     except Exception as e:  # noqa: BLE001
-        raise ITDOGError(f"ITDOG {tool} request failed: {e}")
+        raise ITDOGError(f"ITDOG {tool} request failed: {e}") from e
     finally:
         _close_browser()
 
