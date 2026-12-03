@@ -116,8 +116,9 @@ class TestLocalPing:
     @patch("local_ping.subprocess.run")
     def test_success(self, mock_run):
         mock_proc = MagicMock()
-        mock_proc.stdout = "Packets: Sent = 10, Received = 10, Lost = 0 (0% loss)\nMinimum = 15ms, Maximum = 24ms, Average = 18ms"
-        mock_proc.stderr = ""
+        mock_proc.stdout = (b"Packets: Sent = 10, Received = 10, Lost = 0 (0% loss)\n"
+                            b"Minimum = 15ms, Maximum = 24ms, Average = 18ms")
+        mock_proc.stderr = b""
         mock_run.return_value = mock_proc
 
         result = local_ping("8.8.8.8", count=10, timeout=5)
@@ -129,8 +130,8 @@ class TestLocalPing:
     @patch("local_ping.subprocess.run")
     def test_timeout(self, mock_run):
         mock_proc = MagicMock()
-        mock_proc.stdout = "Packets: Sent = 10, Received = 0, Lost = 10 (100% loss)"
-        mock_proc.stderr = ""
+        mock_proc.stdout = b"Packets: Sent = 10, Received = 0, Lost = 10 (100% loss)"
+        mock_proc.stderr = b""
         mock_run.return_value = mock_proc
 
         result = local_ping("192.0.2.1", count=10, timeout=1)

@@ -38,6 +38,7 @@ from utils import (  # noqa: E402
     PingNode, PingReport, NodeStatus, parse_host, detect_url,
     format_latency, format_loss, classify_region,
 )
+from i18n import t, resolve_lang  # noqa: E402
 from local_ping import local_ping  # noqa: E402
 from tcp_ping import tcp_ping as do_tcp_ping  # noqa: E402
 from web_test import web_test as do_web_test  # noqa: E402
@@ -202,6 +203,13 @@ def build_summary(nodes: list) -> dict:
 W = 60
 LINE = "=" * W
 
+# Display language for the human-readable report (never affects the data).
+LANG = "zh"
+
+
+def _t(key: str, **kwargs) -> str:
+    return t(LANG, key, **kwargs)
+
 
 def _format_size(size_bytes: int) -> str:
     if size_bytes < 1024:
@@ -212,18 +220,19 @@ def _format_size(size_bytes: int) -> str:
 
 
 def _print_regions(regions: dict):
-    print("    区域")
+    print(f"    {_t('regions')}")
     for rname, rd in regions.items():
         if rd["total"] == 0:
             continue
         avg_str = format_latency(rd["avg_ms"]) if rd["avg_ms"] is not None else "-"
         extras = []
         if rd["loss"] > 0:
-            extras.append(f"丢包 {rd['loss']}")
+            extras.append(_t("region_loss", n=rd["loss"]))
         if rd["timeout"] > 0:
-            extras.append(f"超时 {rd['timeout']}")
+            extras.append(_t("region_timeout", n=rd["timeout"]))
         extra_str = "   " + "   ".join(extras) if extras else ""
-        print(f"    {rname:<8}{rd['total']:>4} 节点   平均 {avg_str:<8}{extra_str}")
+        avg_label = _t("avg_short", value=avg_str)
+        print(f"    {rname:<8}{rd['total']:>4} {_t('nodes_unit')}   {avg_label:<12}{extra_str}")
     print()
 
 
@@ -243,9 +252,11 @@ def _node_metric(node: PingNode, tool: str) -> str:
             conn_ms = node.raw.get("connect_ms")
             extra = ""
             if dns_ms is not None or conn_ms is not None:
-                extra = f" (DNS {format_latency(dns_ms)} / 连接 {format_latency(conn_ms)})"
+                extra = " " + _t("dns_connect_phase",
+                                 dns=format_latency(dns_ms),
+                                 conn=format_latency(conn_ms))
             return f"HTTP {status}  {format_latency(node.latest_ms)}{extra}"
-        return f"HTTP {status}  FAILED"
+        return f"HTTP {status}  {_t('failed')}"
     if tool == "dns":
         answers = node.raw.get("answers") or []
         rtype = node.raw.get("type") or ""
@@ -261,17 +272,17 @@ def _print_remote_block(title: str, nodes: list, regions: dict, summary: dict,
                         tool: str, show_all: bool = False):
     print(f"  [{title}]")
     if not nodes:
-        print("    无数据")
+        print(f"    {_t('no_data')}")
         print()
         return
 
     s = summary
-    print(f"    监测点: {s['total']}   成功: {s['success']}   "
-          f"丢包: {s['partial_loss']}   超时: {s['timeout']}")
+    print("    " + _t("monitor_points", total=s["total"], success=s["success"],
+                      loss=s["partial_loss"], timeout=s["timeout"]))
     if s.get("avg_ms") is not None:
-        print(f"    平均: {format_latency(s['avg_ms'])}   "
-              f"最快: {format_latency(s['min_ms'])}   "
-              f"最慢: {format_latency(s['max_ms'])}")
+        print(f"    {_t('avg', value=format_latency(s['avg_ms']))}   "
+              f"{_t('fastest', value=format_latency(s['min_ms']))}   "
+              f"{_t('slowest', value=format_latency(s['max_ms']))}")
     print()
 
     _print_regions(regions)
@@ -282,68 +293,68 @@ def _print_remote_block(title: str, nodes: list, regions: dict, summary: dict,
         or (n.latest_ms is not None and n.latest_ms >= 200)
     ]
     if show_all:
-        print(f"    {'节点':<24} {'响应IP':<22} 详情")
+        print(f"    {_t('node'):<24} {_t('response_ip'):<22} {_t('detail')}")
         print(f"    {'─' * 90}")
         for n in nodes:
             print(f"    {n.node_name[:24]:<24} {n.resolved_ip[:22]:<22} {_node_metric(n, tool)}")
         print()
     elif abnormal:
-        print("    异常节点")
+        print(f"    {_t('abnormal_nodes')}")
         for n in abnormal[:40]:
             print(f"    ! {n.node_name[:24]:<24} {_node_metric(n, tool)}")
         if len(abnormal) > 40:
-            print(f"    ... 其余 {len(abnormal) - 40} 个异常节点")
+            print(f"    {_t('more_abnormal', n=len(abnormal) - 40)}")
         print()
     else:
-        print("    未发现明显异常")
+        print(f"    {_t('no_abnormal')}")
         print()
 
 
-def print_report(report: PingReport, show_all: bool = False,
-                 show_timeouts: bool = False, show_loss: bool = False):
+def print_report(report: PingReport, show_all: bool = False):
     """Print formatted text report."""
     print()
     print(f"  / ping {report.target}")
     print(f"  {LINE}")
     print()
-    print("  网络诊断")
+    print(f"  {_t('title')}")
     print(f"  {LINE}")
     print()
 
     # ── Local ICMP ──
     if report.local_ping:
         lp = report.local_ping
-        print("  [本机 ICMP]")
+        print(f"  [{_t('local_icmp')}]")
         if lp.error:
-            print(f"    错误: {lp.error}")
+            print(f"    {_t('error', value=lp.error)}")
         else:
-            print(f"    {lp.sent} 发 / {lp.received} 收")
-            print(f"    丢包: {format_loss(lp.loss_percent)}")
+            print(f"    {_t('sent_received', sent=lp.sent, received=lp.received)}")
+            print(f"    {_t('loss', value=format_loss(lp.loss_percent))}")
             if lp.avg_ms is not None:
-                print(f"    平均: {format_latency(lp.avg_ms)}")
+                print(f"    {_t('avg', value=format_latency(lp.avg_ms))}")
                 if lp.min_ms is not None:
-                    print(f"    最快: {format_latency(lp.min_ms)}")
+                    print(f"    {_t('fastest', value=format_latency(lp.min_ms))}")
                 if lp.max_ms is not None:
-                    print(f"    最慢: {format_latency(lp.max_ms)}")
+                    print(f"    {_t('slowest', value=format_latency(lp.max_ms))}")
         print()
 
     # ── Remote ICMP ──
     if report.remote_nodes:
         _print_remote_block(
-            f"{provider_label(report.remote_provider)} 多地点",
+            f"{provider_label(report.remote_provider)} " + ("多地点" if LANG == "zh" else "multi-location"),
             report.remote_nodes, report.regions, report.summary, "ping", show_all,
         )
 
     # ── Local TCP ──
     if report.tcp_ping:
         tp = report.tcp_ping
-        print(f"  [本机 TCP {tp.port}]")
+        print(f"  [{_t('local_tcp', port=tp.port)}]")
         if tp.success:
-            print(f"    连接成功: {format_latency(tp.avg_ms)}")
+            print(f"    {_t('connect_ok', value=format_latency(tp.avg_ms))}")
             if tp.min_ms is not None:
-                print(f"    最快: {format_latency(tp.min_ms)}  最慢: {format_latency(tp.max_ms)}")
+                print(f"    {_t('fastest', value=format_latency(tp.min_ms))}  "
+                      f"{_t('slowest', value=format_latency(tp.max_ms))}")
         else:
-            print(f"    连接失败: {tp.error}")
+            print(f"    {_t('connect_failed', value=tp.error)}")
         print()
 
     # ── Remote TCPing ──
@@ -357,11 +368,11 @@ def print_report(report: PingReport, show_all: bool = False,
     # ── Local Web test ──
     if report.web_test:
         wt = report.web_test
-        print("  [本机 HTTPS 测速]")
+        print(f"  [{_t('local_web')}]")
         if wt.error:
-            print(f"    错误: {wt.error}")
+            print(f"    {_t('error', value=wt.error)}")
         else:
-            print(f"    HTTP: {wt.status_code} {wt.status_text}")
+            print("    " + _t('status', code=wt.status_code, text=wt.status_text))
             if wt.dns_ms is not None:
                 print(f"    DNS: {format_latency(wt.dns_ms)}")
             if wt.tcp_ms is not None:
@@ -370,17 +381,17 @@ def print_report(report: PingReport, show_all: bool = False,
                 print(f"    TLS: {format_latency(wt.tls_ms)}")
             if wt.ttfb_ms is not None:
                 print(f"    TTFB: {format_latency(wt.ttfb_ms)}")
-                print(f"    总耗时: {format_latency(wt.total_ms)}")
+                print(f"    {_t('total_time', value=format_latency(wt.total_ms))}")
             if wt.response_size is not None:
-                print(f"    响应大小: {_format_size(wt.response_size)}")
+                print(f"    {_t('response_size', value=_format_size(wt.response_size))}")
             if wt.redirect_count > 0:
-                print(f"    重定向: {wt.redirect_count} 次")
+                print(f"    {_t('redirects', n=wt.redirect_count)}")
         print()
 
     # ── Remote website test ──
     if report.remote_web_nodes:
         _print_remote_block(
-            f"{provider_label(report.remote_provider)} 网站测速",
+            f"{provider_label(report.remote_provider)} " + ("网站测速" if LANG == "zh" else "web speed"),
             report.remote_web_nodes, report.web_regions, report.web_summary,
             "web", show_all,
         )
@@ -388,23 +399,23 @@ def print_report(report: PingReport, show_all: bool = False,
     # ── Local DNS ──
     if report.local_dns:
         dns = report.local_dns
-        print(f"  [本机 DNS 解析:{dns.rtype}]")
+        print(f"  [{_t('local_dns', rtype=dns.rtype)}]")
         if dns.error and not dns.answers:
-            print(f"    错误: {dns.error}")
+            print(f"    {_t('error', value=dns.error)}")
         else:
-            print(f"    响应: {format_latency(dns.resolve_ms)}")
+            print(f"    {_t('response', value=format_latency(dns.resolve_ms))}")
             answers = dns.answers
             if answers:
                 for a in answers[:10]:
                     print(f"    - {a}")
                 if len(answers) > 10:
-                    print(f"    ... 共 {len(answers)} 条")
+                    print(f"    {_t('total_records', n=len(answers))}")
             else:
-                print("    无记录")
+                print(f"    {_t('no_records')}")
             if dns.cname_chain:
                 print(f"    CNAME: {' -> '.join(dns.cname_chain)}")
             if dns.error:
-                print(f"    提示: {dns.error}")
+                print(f"    {_t('hint', value=dns.error)}")
         print()
 
     # ── Remote DNS ──
@@ -417,7 +428,7 @@ def print_report(report: PingReport, show_all: bool = False,
 
     # ── Errors ──
     if report.errors:
-        print("  [错误]")
+        print(f"  [{_t('errors')}]")
         for e in report.errors:
             print(f"    - {e}")
         print()
@@ -448,10 +459,9 @@ def main():
     family.add_argument("-6", "--ipv6", action="store_true",
                         help="Force IPv6 and use dedicated IPv6 tools")
     parser.add_argument("--output", choices=["text", "json"], default="text", help="Output format")
+    parser.add_argument("--lang", choices=["zh", "en"], default="zh",
+                        help="Display language for text output (default: zh)")
     parser.add_argument("--show-all", action="store_true", help="Show all nodes in text output")
-    parser.add_argument("--show-timeouts", action="store_true", help="Show timeout nodes")
-    parser.add_argument("--show-loss", action="store_true", help="Show packet loss nodes")
-    parser.add_argument("--sort", choices=["latency", "loss", "region", "status"], default=None)
     parser.add_argument("--debug", action="store_true", help="Enable debug output")
     parser.add_argument("--captcha-click", default=None,
                         help="ITDOG click-captcha solve: ordered image-pixel positions "
@@ -459,6 +469,9 @@ def main():
                              "e.g. \"330,345 200,295\" (first click listed first)")
 
     args = parser.parse_args()
+
+    global LANG
+    LANG = resolve_lang(args.lang)
 
     captcha_clicks = None
     if args.captcha_click:
@@ -575,8 +588,7 @@ def main():
             output["local_ping"]["raw_output"] = output["local_ping"]["raw_output"][:500]
         print(json.dumps(output, indent=2, ensure_ascii=False, default=str))
     else:
-        print_report(report, show_all=args.show_all,
-                     show_timeouts=args.show_timeouts, show_loss=args.show_loss)
+        print_report(report, show_all=args.show_all)
 
 
 if __name__ == "__main__":

@@ -22,11 +22,6 @@ from typing import Any, Dict, List, Optional, Tuple
 
 REFERENCES_DIR = Path(__file__).resolve().parent.parent / "references"
 
-LOSS_WARNING_DEFAULT = 0
-LOSS_CRITICAL_DEFAULT = 5
-LATENCY_WARNING_DEFAULT = 100
-LATENCY_CRITICAL_DEFAULT = 200
-
 
 # ---------------------------------------------------------------------------
 # Enums
@@ -342,34 +337,3 @@ def format_loss(percent: float) -> str:
     if percent == 0:
         return "0%"
     return f"{percent:.0f}%"
-
-
-def status_emoji(status: str) -> str:
-    if status == NodeStatus.TIMEOUT.value:
-        return "TIMEOUT"
-    if status == NodeStatus.UNAVAILABLE.value:
-        return "UNAVAILABLE"
-    if status == NodeStatus.PARTIAL_LOSS.value:
-        return "LOSS"
-    if status == NodeStatus.ERROR.value:
-        return "ERROR"
-    if status == NodeStatus.SUCCESS.value:
-        return ""
-    return "?"
-
-
-def is_warning(loss: float, avg_ms: Optional[float],
-               loss_warn: float = LOSS_WARNING_DEFAULT,
-               loss_crit: float = LOSS_CRITICAL_DEFAULT,
-               lat_warn: float = LATENCY_WARNING_DEFAULT,
-               lat_crit: float = LATENCY_CRITICAL_DEFAULT) -> Tuple[bool, bool, str]:
-    """Returns (is_warn, is_crit, label)."""
-    if loss >= loss_crit:
-        return True, True, f"{loss:.0f}% LOSS"
-    if loss >= loss_warn:
-        return True, False, f"{loss:.0f}% LOSS"
-    if avg_ms is not None and avg_ms >= lat_crit:
-        return True, True, f"{avg_ms:.0f}ms HIGH LATENCY"
-    if avg_ms is not None and avg_ms >= lat_warn:
-        return True, False, f"{avg_ms:.0f}ms HIGH LATENCY"
-    return False, False, ""

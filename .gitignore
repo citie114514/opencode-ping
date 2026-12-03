@@ -37,3 +37,6 @@ Thumbs.db
 .coverage
 htmlcov/
 .playwright-cli/
+
+# ITDOG captcha screenshots (generated at runtime)
+scripts/services/itdog/captcha*.png

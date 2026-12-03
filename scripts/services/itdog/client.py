@@ -34,6 +34,10 @@ from services.browser import (  # noqa: E402
 ITDOG_BASE = "https://www.itdog.cn"
 DEFAULT_TIMEOUT = 60  # seconds
 
+# NOTE: every remote tool reports whatever the provider determines (ITDOG uses a
+# fixed packet count), so the `count` parameter accepted by the public functions
+# below is part of the CLI-compatible signature only and is ignored.
+
 # tool -> (page path, start-button text)
 TOOLS = {
     "ping": ("/ping/", "单次测试"),

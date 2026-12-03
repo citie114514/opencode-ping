@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """
 Local ICMP Ping using system ping command.
 Windows: ping.exe, Linux/macOS: ping
@@ -14,6 +15,27 @@ from utils import LocalPingResult
 
 def _ping_command() -> str:
     return "ping"
+
+
+def _console_encoding() -> str:
+    """Byte encoding used by the system ``ping`` output.
+
+    Windows ``ping.exe`` writes in the console OEM code page (e.g. cp936 on
+    zh-CN), which differs from Python's locale codec and mojibakes the
+    localized labels. GetOEMCP() returns that page. Everywhere else ``ping``
+    writes UTF-8 (or the locale encoding for LC_ALL=C); UTF-8 with
+    ``errors="replace"`` is the safe default there.
+    """
+    if platform.system() == "Windows":
+        try:
+            import ctypes
+
+            oem = ctypes.windll.kernel32.GetOEMCP()
+            if oem:
+                return f"cp{oem}"
+        except Exception:
+            pass
+    return "utf-8"
 
 
 def _ping_arg_variants(target: str, count: int, timeout: int, ipv6: bool = False) -> list:
@@ -37,10 +59,20 @@ def _ping_args(target: str, count: int, timeout: int, ipv6: bool = False) -> lis
 
 
 def _parse_windows_ping(output: str) -> Optional[dict]:
-    """Parse Windows ping output."""
-    # Format: "Packets: Sent = 10, Received = 10, Lost = 0 (0% loss),"
-    # or:     "Sent = 10 Received = 10 Lost = 0 (0% loss)"
-    m = re.search(r'Sent\s*=\s*(\d+).*?Received\s*=\s*(\d+).*?Lost\s*=\s*(\d+)', output)
+    """Parse Windows ping output.
+
+    Accepts both English and localized output. On a zh-CN Windows the summary
+    reads "已发送 = 10，已接收 = 10，丢失 = 0" / "最短 = 15ms，最长 = 24ms，
+    平均 = 18ms"; matching only the English labels made every local test report
+    "Failed to parse ping output".
+    """
+    # English: "Packets: Sent = 10, Received = 10, Lost = 0 (0% loss),"
+    # zh-CN:   "数据包: 已发送 = 10，已接收 = 10，丢失 = 0 (0% 丢失)，"
+    m = re.search(
+        r'(?:Sent|已发送)\s*=\s*(\d+).*?(?:Received|已接收)\s*=\s*(\d+)'
+        r'.*?(?:Lost|丢失)\s*=\s*(\d+)',
+        output, re.DOTALL,
+    )
     if not m:
         return None
     sent = int(m.group(1))
@@ -48,9 +80,14 @@ def _parse_windows_ping(output: str) -> Optional[dict]:
     lost = int(m.group(3))
     loss_pct = (lost / sent * 100) if sent > 0 else 0.0
 
-    # Minimum = 15ms, Maximum = 24ms, Average = 18ms
+    # English: "Minimum = 15ms, Maximum = 24ms, Average = 18ms"
+    # zh-CN:   "最短 = 15ms，最长 = 24ms，平均 = 18ms"
     min_ms = max_ms = avg_ms = None
-    m2 = re.search(r'Minimum\s*=\s*(\d+)ms.*Maximum\s*=\s*(\d+)ms.*Average\s*=\s*(\d+)ms', output, re.DOTALL)
+    m2 = re.search(
+        r'(?:Minimum|最短)\s*=\s*(\d+)ms.*?(?:Maximum|最长)\s*=\s*(\d+)ms'
+        r'.*?(?:Average|平均)\s*=\s*(\d+)ms',
+        output, re.DOTALL,
+    )
     if m2:
         min_ms = float(m2.group(1))
         max_ms = float(m2.group(2))
@@ -141,10 +178,7 @@ def local_ping(target: str, count: int = 10, timeout: int = 5,
                 proc = subprocess.run(
                     cmd,
                     capture_output=True,
-                    text=True,
                     timeout=timeout * count + 10,
-                    encoding="utf-8",
-                    errors="replace",
                 )
                 break
             except FileNotFoundError:
@@ -155,7 +189,14 @@ def local_ping(target: str, count: int = 10, timeout: int = 5,
             result.error = "ping command not found"
             return result
 
-        output = proc.stdout + "\n" + proc.stderr
+        # Decode with the console's actual code page. With text=True Python
+        # decodes using the parent process locale, which mixes up the OEM code
+        # page (e.g. cp936 on zh-CN Windows) and turns the Chinese labels into
+        # mojibake before they can be parsed.
+        encoding = _console_encoding()
+        stdout = proc.stdout.decode(encoding, errors="replace")
+        stderr = proc.stderr.decode(encoding, errors="replace")
+        output = stdout + "\n" + stderr
         result.raw_output = output.strip()
 
         system = platform.system()
